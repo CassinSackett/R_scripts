@@ -1,0 +1,225 @@
+library("maps")
+library("tools")
+library(broom)
+library(dplyr)
+library(mapplots) #for drawing pies
+library(plyr) 
+library(prettymapr)
+library(scales) #for making points transparent
+library("sf") #spatial projection
+library(sp) #spatial projection
+library(tidyverse)
+library(terra)
+library(rworldmap)
+
+
+ ##### First part is plotting ancestry (Structure pie charts containing population averages) on a map ###
+K2_struct <- read.csv("/System/Volumes/Data/ciencia/data/pdog/GUPD/genotypes_MHfixed/LCS-fixed-A109/structureK2_popmeans_LCSfixed.csv", header=TRUE) 
+
+K2_struct <- K2_struct[!is.na(K2_struct$pop.lat),] #remove lines w/ no lat/long data - necessary for plotting on map
+
+
+# first read in shapefile - GUPD species range
+gupdrange = read_sf(dsn = "/.../Seglund_2006_GPD_historical_range_update", layer = "Seglund_2006_GPD_gross_historical_range_Colorado_update") 
+
+GUPDrange.sf = st_transform(gupdrange, "+proj=longlat +datum=WGS84 +no_defs")
+
+#transform points
+pdogcoords <- SpatialPoints(K2_struct[,6:5], proj4string=CRS("+proj=longlat +ellps=WGS84"))
+
+par(mar=c(4,4,4,4))
+
+#first set up the map dimensions
+maps::map("state", interior=TRUE, xlim=c(-113.3, -104.5), ylim=c(33.6, 39.6))
+
+# add the shapefile
+plot(st_geometry(GUPDrange.sf), add=TRUE, col="white", bg="white", lwd=1.25) 
+
+#add axes
+degAxis(2) #left side
+degAxis(1)
+
+#convert the genotype dataframe into an array
+genotypes_array <- array(c(K2_struct$mean_prop_zuni, K2_struct$mean_prop_gunny), dim=c(58,2)) 
+
+#add pies to the map
+structurepies <- draw.pie(z = genotypes_array, x = K2_struct$pop.long, y = K2_struct$pop.lat, radius = (K2_struct$samplesize/100), col = alpha(c("orange", "darkblue"), 0.85)) 
+
+# add north arrow, scale bar, and legend
+addnortharrow(pos='topright', padin=c(0.001,0.001), scale=0.7, cols = c("white", "gray20"))
+
+addscalebar(plotunit="latlon", padin=c(4.7,0.1), plotepsg="WGS84", widthhint=0.3, style="bar", unitcategory="metric", bar.cols=c("white", "gray18"))
+
+legend("bottomleft", legend=c("C.g. gunnisoni", "C.g. zuniensis"), bty="n", pch=c(19,19), cex=1.4, col=c("darkblue", "orange")) #could use x,y instead of "bottomleft"
+
+##########################################################
+
+
+
+
+
+
+
+
+
+
+
+
+##########################################################
+### Plot asymmetric migration just in the contact zone
+
+#First read dataframe (migration matrix) and convert to columns
+DivMig_Nm <- read.csv("/.../divMig_asymm2x-mat.csv", header=TRUE)
+dim(DivMig_Nm)
+head(DivMig_Nm)
+
+library(reshape2)
+
+melted_mig <- melt(DivMig_Nm, na.rm=TRUE, value.name="RelMig", factorsAsStrings=FALSE) #i chose not to supply vectors of ID variables and let the function infer them ("If you supply neither, melt will assume factor and character variables are id variables, and all others are measured.") Here 'variable' is the recipient pop and "Pops" is the donor
+
+#theoretically, join structure ancestry data to migration data, but this is only joining on the source population and not fully functional (I get an error with the arrows that they have length 0, so I infer this join does not successfully integrate the lat/long of the "gene flow to" populations)
+
+#set input pops 
+pops.for.divMig <- K2_struct[(K2_struct$id != "ABVY"), ]
+
+edges <- full_join(melted_mig4, pops.for.divMig, 
+                   by = NULL) %>% 
+  # Join "to" population coordinates
+  full_join(pops.for.divMig %>% select(id, pop.long, pop.lat),
+            by = NULL) #%>% 
+
+
+# so I'll take the lazy way and edit in Excel (feasible for a small number of entries). 
+#If 'edges' too large, first filter it
+
+length(unique(edges$RelMig)) 
+edges_filtered <- edges %>% filter(RelMig > 0.1)
+length(unique(edges_filtered$RelMig)) 
+
+write.csv(edges_filtered, file = "/System/Volumes/Data/ciencia/data/pdog/GUPD/genotypes_MHfixed/LCS-fixed-A109/RelMig_asymm2x-greater0.1_columns.csv") 
+
+#Edited file is for the arrows
+edited_mig <- read.csv("/System/Volumes/Data/ciencia/data/pdog/GUPD/genotypes_MHfixed/LCS-fixed-A109/RelMig_asymm2x-greater0.1_columns_contactzone_noNW.csv", header=TRUE)
+
+
+
+
+# for simplicity of plotting, remove pops from file that are far from the contact zone
+contact.zone <- pops.for.divMig[(pops.for.divMig$id != "ABVY"), ]
+
+#claude suggests doing this more efficiently as follows
+contact.zone <- contact.zone[!(contact.zone$id %in% c("CRL", "VCNP", "SSLM", "LLU", "BOF", "ESPE", "AGFP", "HOVE", "HUTR", "ELMA", "CT2CC", "BLS", "PCWH", "SYWS", "JLAN", "BVSE", "GBTT", "ERPD", "GCR", "EMSP", "HMSW", "DCB", "TESW")), ] 
+
+
+
+
+#### plot ####
+par(mar=c(0,0,0,0))
+#choose the lat/long extent of the map first
+maps::map("state", interior=TRUE, xlim=c(-106.3, -106.25), ylim=c(36.22, 37.84))
+
+#add shapefile
+plot(st_geometry(GUPDrange.sf), add=TRUE, col="white", bg="white", lwd=1.25) 
+
+# create an array of ancestry per population for the pie charts
+genotypes_array3 <- array(c(contact.zone$mean_prop_zuni, contact.zone$mean_prop_gunny), dim=c(23,2))  
+
+#plot the pies; here the point size is scaled with sample size
+structurepiesRelSize <- draw.pie(z = genotypes_array3, x = contact.zone$pop.long, y = contact.zone$pop.lat, radius = 0.022*(sqrt(contact.zone$samplesize)), col = alpha(c("orange", "darkblue"), 0.8)) 
+
+
+#set width of arrows to vary with degree of migration
+scaled_lwd <- (edited_mig$RelMig)*7  
+
+#add arrows to map (can do this before or after the pies)
+arrows(
+  x0  = edited_mig$from.pop.long,
+  y0  = edited_mig$from.pop.lat,
+  x1  = edited_mig$to.pop.long,
+  y1  = edited_mig$to.pop.lat,
+  length = 0.12,        # arrowhead size in inches
+  angle  = 25,          # arrowhead angle
+  lwd    = scaled_lwd,
+  col    = adjustcolor("gray20", alpha.f = 0.8)
+)
+
+#add population labels 
+text(contact.zone$pop.long, contact.zone$pop.lat, contact.zone$id, cex=0.9, pos=3, offset=1.8)
+
+
+
+
+########################################################
+# PCA - already conducted in Genodive; reading in the scores
+pca_genodive <- read.table("/.../PCA-scores_by-pop_axes1-6.txt", header=FALSE)
+
+pca_genodive[1:6,1:6]
+head(pca_genodive)
+dim(pca_genodive)
+
+sspcolors <- c("mediumorchid2", "darkblue","orange") #should be the right order if colors assigned alphabetically. 
+sspcolors <- sspcolors[as.factor(pca_genodive$V2)] #by ssp
+
+sspshapes <- c(15,17,19)
+sspshapes <- sspshapes[as.factor(pca_genodive$V2)] 
+
+# make room for axes & labels
+par(mar=c(4.5,4.5,4.5,4.5)) 
+
+plot(pca_genodive$V3*-1, pca_genodive$V4*-1, #multiple by -1 to switch ssp orientation so the ssp that is west is on the left in the plot
+     cex=1.8, pch=sspshapes, col=sspcolors, 
+     xlab="Principal Component 1 (10.9%)", 
+     ylab="Principal Component 2 (8.2%)", 
+     main="")
+legend("bottomleft", 
+       legend=levels(factor(pca_genodive$V2)), 
+       pch=c(15, 17, 19), cex=1.2,
+       col=c("mediumorchid2", "darkblue","orange"), bty="n") #bty = box type
+
+identify(pca_genodive$V3*-1, pca_genodive$V4*-1, labels=pca_genodive$V1) #to figure out which points/pops cluster in the middle and label them on the plot
+
+
+
+
+########################################################
+# heatmap of asymmetric gene flow
+# I started with two (Excel) matrixes of asymmetric gene flow, one for each direction: (1) C. g. zuniensis (and admixed) populations into C. g. gunnisoni and (2) C. g. gunnisoni  (and admixed) populations into C. g. zuniensis. There was one instance of asymmetry between 2 admixed pops, which I retained in the appropriate matrix (it was a pop with higher zuniensis ancestry into a pop with lower zuniensis ancestry).
+
+zuni.migrants <- read.csv("/.../asymmetric-mig_zuni-admixed_to_admixed-gunny.csv", header=TRUE, stringsAsFactors=FALSE, na.strings = c("", "NA"))
+
+head(zuni.migrants)
+dim(zuni.migrants)
+
+# The matrix is mostly NAs, which can make the matrix a character matrix. Need to fix that
+asymm.z.g.df <- zuni.migrants[, 2:23]
+asymm.z.g.df[] <- lapply(asymm.z.g.df, function(x) as.numeric(as.character(x)))
+
+library(heatmap3)
+library(RColorBrewer)
+
+asymm_zg.mat <- as.matrix(asymm.z.g.df)
+str(asymm_zg.mat) #1:33, 1:22 
+
+# check some color palettes and pick one
+display.brewer.all()
+newcols <- colorRampPalette(brewer.pal(9, "Greens"))(6)
+
+#no dendrogram (Colv/Rowv) or reordering
+heatmap(asymm_zg.mat, Colv=NA, Rowv=NA, scale="none", col= newcols, labRow=zuni.migrants$Pops) #scale=column shows the variation in numbers within each column, which is not especially useful here
+
+#repeat for the other subspecies
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
